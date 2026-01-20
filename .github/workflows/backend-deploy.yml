@@ -1,0 +1,57 @@
+name: Deploy Backend to Elastic Beanstalk
+
+on:
+  push:
+    branches:
+      - main # or your designated deployment branch
+
+env:
+  AWS_REGION: eu-north-1
+  EB_APPLICATION_NAME: asterra-task-app
+  EB_ENVIRONMENT_NAME: asterra-task-app-env
+  BACKEND_DIR: web_app/backend
+  EB_CLOUDFRONT_DISTRIBUTION_ID: ${{ secrets.EB_CLOUDFRONT_DISTRIBUTION_ID }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20' # Use the Node.js version specified in .node-version or package.json
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: ${{ env.BACKEND_DIR }}
+
+      - name: Build backend
+        run: npm run build
+        working-directory: ${{ env.BACKEND_DIR }}
+
+      - name: Generate deployment package
+        run: |
+          zip -r deploy.zip .ebextensions/ build/ package.json package-lock.json .env.example
+        working-directory: ${{ env.BACKEND_DIR }}
+
+      - name: Deploy to Elastic Beanstalk
+        uses: aws-actions/elasticbeanstalk-deploy@v1
+        with:
+          application_name: ${{ env.EB_APPLICATION_NAME }}
+          environment_name: ${{ env.EB_ENVIRONMENT_NAME }}
+          version_label: ${{ github.sha }}
+          deployment_package: ${{ env.BACKEND_DIR }}/deploy.zip
+          region: ${{ env.AWS_REGION }}
+
+      - name: Invalidate CloudFront cache for Backend API
+        run: aws cloudfront create-invalidation --distribution-id ${{ secrets.EB_CLOUDFRONT_DISTRIBUTION_ID }} --paths "/*"
